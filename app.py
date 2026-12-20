@@ -37,32 +37,28 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-# --- LISTAS DE CORREOS POR CATEGORÍA ---
-# Edita aquí los correos reales de cada lista
-LISTAS_CORREOS = {
-    "Locomotora": [
-        "mantencion.loco@empresa.cl",
-        "jefe.operaciones@empresa.cl",
-        "cgo@empresa.cl"
-    ],
-    "Carro": [
-        "mantencion.carros@empresa.cl",
-        "jefe.operaciones@empresa.cl"
-    ],
-    "Vía / Infraestructura": [
-        "via.obras@empresa.cl",
-        "trafico@empresa.cl",
-        "jefe.operaciones@empresa.cl"
-    ],
-    "Operación Patio / Puerto": [
-        "jefe.operaciones@empresa.cl",
-        "cgo@empresa.cl"
-    ]
-}
+# --- CARGAR CATEGORÍAS Y CORREOS DESDE GOOGLE SHEETS ---
+@st.cache_data(ttl=60)
+def cargar_listas(url_script):
+    resp = requests.get(url_script, timeout=15)
+    resp.raise_for_status()
+    return resp.json()
 
 # --- INTERFAZ PRINCIPAL ---
 st.title("🚆 Reporte de Novedades")
 st.caption("Registro oficial en bitácora y notificación automática")
+
+url_script = st.secrets["apps_script"]["url"]
+
+try:
+    listas_sheet = cargar_listas(url_script)
+    categorias_disponibles = list(listas_sheet.keys())
+    if not categorias_disponibles:
+        st.error("La pestaña 'Listas' del Google Sheet está vacía.")
+        st.stop()
+except Exception as e:
+    st.error(f"No se pudieron cargar las categorías desde Google Sheets: {e}")
+    st.stop()
 
 with st.form("form_novedad", clear_on_submit=False):
     col1, col2 = st.columns(2)
@@ -75,7 +71,7 @@ with st.form("form_novedad", clear_on_submit=False):
             "🟢 Menor / Informativa"
         ])
 
-    categoria = st.selectbox("Categoría *", list(LISTAS_CORREOS.keys()))
+    categoria = st.selectbox("Categoría *", categorias_disponibles)
 
     col3, col4 = st.columns(2)
     with col3:
@@ -100,16 +96,11 @@ if enviado:
         st.warning("⚠️ Por favor completa todos los campos obligatorios (*).")
     else:
         with st.spinner("Registrando en bitácora y enviando correos..."):
-            # 1. Generar Folio y Hora Chile
             tz_chile = pytz.timezone("America/Santiago")
             ahora = datetime.now(tz_chile)
             fecha_str = ahora.strftime("%d/%m/%Y %H:%M")
             folio = f"NOV-{ahora.strftime('%Y%m%d-%H%M%S')}"
 
-            lista_correos = LISTAS_CORREOS[categoria]
-            destinatarios_str = ", ".join(lista_correos)
-
-            # 2. Armar Asunto y Cuerpo HTML del correo
             asunto = f"[{folio}] {severidad[:2]} {categoria.upper()} - {equipo.strip()} ({ubicacion})"
             cuerpo_html = f"""
             <div style="font-family: Arial, sans-serif; max-width: 600px; border: 1px solid #ddd; border-radius: 8px; overflow: hidden;">
@@ -136,7 +127,6 @@ if enviado:
             </div>
             """
 
-            # 3. Enviar todo a Google Apps Script (Guarda en Sheet + Envía Correo)
             payload = {
                 "folio": folio,
                 "fecha": fecha_str,
@@ -146,23 +136,22 @@ if enviado:
                 "equipo": equipo.strip(),
                 "severidad": severidad,
                 "descripcion": descripcion.strip(),
-                "notificados": destinatarios_str,
                 "asunto": asunto,
                 "cuerpo_html": cuerpo_html
             }
 
             proceso_ok = False
+            notificados_str = ""
             try:
-                url_script = st.secrets["apps_script"]["url"]
                 resp = requests.post(url_script, json=payload, timeout=20)
                 if resp.status_code == 200:
                     proceso_ok = True
+                    notificados_str = resp.json().get("notificados", "")
                 else:
                     st.error(f"Error al procesar en Google Apps Script (HTTP {resp.status_code}): {resp.text}")
             except Exception as e:
                 st.error(f"No se pudo conectar con Google Apps Script: {e}")
 
-            # 4. Generar mensaje de WhatsApp
             texto_wsp = (
                 f"🚨 *REPORTE DE NOVEDAD {folio}*\n"
                 f"• *Categoría:* {categoria}\n"
@@ -176,10 +165,9 @@ if enviado:
             )
             url_wsp = f"https://api.whatsapp.com/send?text={urllib.parse.quote(texto_wsp)}"
 
-            # 5. Confirmación en pantalla
             if proceso_ok:
                 st.success(f"✅ Folio **{folio}** guardado en bitácora.")
-                st.info(f"📧 Correo enviado a: {destinatarios_str}")
+                st.info(f"📧 Correo enviado a: {notificados_str}")
 
             st.markdown(
                 f'<a href="{url_wsp}" target="_blank" class="wsp-btn">📲 ENVIAR POR WHATSAPP AHORA</a>',
