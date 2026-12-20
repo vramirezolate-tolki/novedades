@@ -60,7 +60,7 @@ try:
                         notificados_str = listas_sheet.get(categoria, "")
                 else:
                     st.error(f"Error al procesar en Google Apps Script (HTTP {resp.status_code}): {resp.text}")
-            except Exception as e:
+except Exception as e:
                 st.error(f"No se pudo conectar con Google Apps Script: {e}")
 
 with st.form("form_novedad", clear_on_submit=False):
