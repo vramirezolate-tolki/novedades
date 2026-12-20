@@ -2,9 +2,6 @@ import streamlit as st
 import requests
 from datetime import datetime
 import pytz
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 import urllib.parse
 
 # --- CONFIGURACIÓN DE PÁGINA ---
@@ -63,24 +60,6 @@ LISTAS_CORREOS = {
     ]
 }
 
-# --- FUNCIÓN ENVÍO DE CORREO ---
-def enviar_correo(destinatarios, asunto, cuerpo_html):
-    remitente = st.secrets["email"]["usuario"]
-    password = st.secrets["email"]["password"]
-    smtp_server = st.secrets["email"]["smtp_server"]
-    smtp_port = int(st.secrets["email"]["smtp_port"])
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = asunto
-    msg["From"] = f"Reporte Novedades Ferroviarias <{remitente}>"
-    msg["To"] = ", ".join(destinatarios)
-    msg.attach(MIMEText(cuerpo_html, "html"))
-
-    with smtplib.SMTP(smtp_server, smtp_port) as server:
-        server.starttls()
-        server.login(remitente, password)
-        server.sendmail(remitente, destinatarios, msg.as_string())
-
 # --- INTERFAZ PRINCIPAL ---
 st.title("🚆 Reporte de Novedades")
 st.caption("Registro oficial en bitácora y notificación automática")
@@ -128,32 +107,9 @@ if enviado:
             folio = f"NOV-{ahora.strftime('%Y%m%d-%H%M%S')}"
 
             lista_correos = LISTAS_CORREOS[categoria]
+            destinatarios_str = ", ".join(lista_correos)
 
-            # 2. Guardar en Google Sheets via Apps Script
-            payload = {
-                "folio": folio,
-                "fecha": fecha_str,
-                "reporta": reporta.strip(),
-                "categoria": categoria,
-                "ubicacion": ubicacion,
-                "equipo": equipo.strip(),
-                "severidad": severidad,
-                "descripcion": descripcion.strip(),
-                "notificados": ", ".join(lista_correos)
-            }
-
-            sheet_ok = False
-            try:
-                url_script = st.secrets["apps_script"]["url"]
-                resp = requests.post(url_script, json=payload, timeout=15)
-                if resp.status_code == 200:
-                    sheet_ok = True
-                else:
-                    st.error(f"Error al guardar en planilla (HTTP {resp.status_code}): {resp.text}")
-            except Exception as e:
-                st.error(f"No se pudo conectar con Google Sheets: {e}")
-
-            # 3. Armar y enviar correo HTML
+            # 2. Armar Asunto y Cuerpo HTML del correo
             asunto = f"[{folio}] {severidad[:2]} {categoria.upper()} - {equipo.strip()} ({ubicacion})"
             cuerpo_html = f"""
             <div style="font-family: Arial, sans-serif; max-width: 600px; border: 1px solid #ddd; border-radius: 8px; overflow: hidden;">
@@ -180,12 +136,31 @@ if enviado:
             </div>
             """
 
-            correo_ok = False
+            # 3. Enviar todo a Google Apps Script (Guarda en Sheet + Envía Correo)
+            payload = {
+                "folio": folio,
+                "fecha": fecha_str,
+                "reporta": reporta.strip(),
+                "categoria": categoria,
+                "ubicacion": ubicacion,
+                "equipo": equipo.strip(),
+                "severidad": severidad,
+                "descripcion": descripcion.strip(),
+                "notificados": destinatarios_str,
+                "asunto": asunto,
+                "cuerpo_html": cuerpo_html
+            }
+
+            proceso_ok = False
             try:
-                enviar_correo(lista_correos, asunto, cuerpo_html)
-                correo_ok = True
+                url_script = st.secrets["apps_script"]["url"]
+                resp = requests.post(url_script, json=payload, timeout=20)
+                if resp.status_code == 200:
+                    proceso_ok = True
+                else:
+                    st.error(f"Error al procesar en Google Apps Script (HTTP {resp.status_code}): {resp.text}")
             except Exception as e:
-                st.error(f"Se procesó el folio {folio}, pero falló el envío de correo: {e}")
+                st.error(f"No se pudo conectar con Google Apps Script: {e}")
 
             # 4. Generar mensaje de WhatsApp
             texto_wsp = (
@@ -202,10 +177,9 @@ if enviado:
             url_wsp = f"https://api.whatsapp.com/send?text={urllib.parse.quote(texto_wsp)}"
 
             # 5. Confirmación en pantalla
-            if sheet_ok:
+            if proceso_ok:
                 st.success(f"✅ Folio **{folio}** guardado en bitácora.")
-            if correo_ok:
-                st.info(f"📧 Correo enviado a: {', '.join(lista_correos)}")
+                st.info(f"📧 Correo enviado a: {destinatarios_str}")
 
             st.markdown(
                 f'<a href="{url_wsp}" target="_blank" class="wsp-btn">📲 ENVIAR POR WHATSAPP AHORA</a>',
