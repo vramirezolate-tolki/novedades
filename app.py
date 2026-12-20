@@ -51,14 +51,17 @@ st.caption("Registro oficial en bitácora y notificación automática")
 url_script = st.secrets["apps_script"]["url"]
 
 try:
-    listas_sheet = cargar_listas(url_script)
-    categorias_disponibles = list(listas_sheet.keys())
-    if not categorias_disponibles:
-        st.error("La pestaña 'Listas' del Google Sheet está vacía.")
-        st.stop()
-except Exception as e:
-    st.error(f"No se pudieron cargar las categorías desde Google Sheets: {e}")
-    st.stop()
+                resp = requests.post(url_script, json=payload, timeout=20)
+                if resp.status_code == 200:
+                    proceso_ok = True
+                    try:
+                        notificados_str = resp.json().get("notificados", "")
+                    except ValueError:
+                        notificados_str = listas_sheet.get(categoria, "")
+                else:
+                    st.error(f"Error al procesar en Google Apps Script (HTTP {resp.status_code}): {resp.text}")
+            except Exception as e:
+                st.error(f"No se pudo conectar con Google Apps Script: {e}")
 
 with st.form("form_novedad", clear_on_submit=False):
     col1, col2 = st.columns(2)
